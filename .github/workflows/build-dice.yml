@@ -1,0 +1,57 @@
+name: Build My Dice Bot
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [master]
+    paths:
+      - '.github/workflows/build-dice.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      CGO_ENABLED: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential pkg-config libgtk-3-dev libayatana-appindicator3-dev
+          npm install --global pnpm@10.14.0
+          go mod download
+          go install github.com/pointlander/peg@v1.0.1
+          go generate ./...
+      - name: Build embedded management UI
+        run: |
+          pnpm --dir ui install --frozen-lockfile
+          go run . --gen-openapi=./ui/openapi.json
+          pnpm --dir ui run generate-client
+          pnpm --dir ui run build:embed:prepared
+      - name: Build Linux executable
+        run: |
+          mkdir -p dist
+          go build -o dist/sealdice-core .
+          test -s dist/sealdice-core
+          tar -czf sealdice-linux-amd64.tar.gz -C dist sealdice-core
+          sha256sum sealdice-linux-amd64.tar.gz > sealdice-linux-amd64.tar.gz.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MyDice-Linux-AMD64
+          path: |
+            sealdice-linux-amd64.tar.gz
+            sealdice-linux-amd64.tar.gz.sha256
+          if-no-files-found: error
+          retention-days: 3
